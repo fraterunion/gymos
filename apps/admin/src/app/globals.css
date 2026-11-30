@@ -26,3 +26,26 @@ body {
   background: var(--admin-surface);
   border-color: var(--admin-border);
 }
+
+/* Communications filter menus. Popover API supplies the top layer and light dismiss.
+   Anchor positioning is gated so browsers without it keep the centered popover. */
+.comm-filter-panel {
+  width: min(20rem, calc(100vw - 2rem));
+  padding: 0;
+  border: 1px solid var(--admin-border);
+  border-radius: 0.5rem;
+  background: #fff;
+  color: var(--foreground);
+  box-shadow: 0 12px 32px rgba(24, 24, 27, 0.08);
+}
+
+@supports (position-area: block-end) {
+  .comm-filter-panel {
+    inset: auto;
+    margin: 0;
+    margin-block-start: 0.375rem;
+    position-area: block-end span-inline-end;
+    position-try-fallbacks: flip-block, flip-inline;
+    width: max(anchor-size(width), 16rem);
+  }
+}
