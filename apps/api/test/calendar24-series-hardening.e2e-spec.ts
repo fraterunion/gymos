@@ -20,6 +20,24 @@ import {
   studioLocalDateKeyToUtcAnchor,
 } from '../src/common/date/studio-local-date';
 
+/** Timer APIs Prisma and Nest keep using while `Date` is frozen. */
+const REAL_ASYNC_APIS = [
+  'setTimeout',
+  'clearTimeout',
+  'setImmediate',
+  'clearImmediate',
+  'setInterval',
+  'clearInterval',
+  'nextTick',
+  'queueMicrotask',
+  'hrtime',
+  'performance',
+  'requestAnimationFrame',
+  'cancelAnimationFrame',
+  'requestIdleCallback',
+  'cancelIdleCallback',
+] as const;
+
 describe('Calendar 2.4 series hardening (e2e)', () => {
   let app: INestApplication;
   let prisma: PrismaService;
@@ -351,23 +369,31 @@ describe('Calendar 2.4 series hardening (e2e)', () => {
   });
 
   it('preserves New York DST anchor when editing bounded end', async () => {
-    const studio = await createStudio(prisma, { timezone: NY });
-    const tpl = await createClassTemplate(prisma, studio.id);
-    const admin = await seedUser(studio.id, Role.ADMIN, 'admin');
-    await createWeeklySeries(studio.id, tpl.id, admin.id, NY, '2026-11-01', '2026-11-30');
-    const anchor = await prisma.scheduledClass.findFirst({
-      where: { studioId: studio.id, status: ClassStatus.SCHEDULED },
-      orderBy: { startsAt: 'asc' },
-    });
+    // The series still spans the 2026-11-01 New York fallback. Freeze "now" to the
+    // Monday after that transition so materialization does not depend on the day CI runs.
+    jest.useFakeTimers({ doNotFake: [...REAL_ASYNC_APIS] });
+    jest.setSystemTime(new Date('2026-11-02T16:00:00.000Z'));
+    try {
+      const studio = await createStudio(prisma, { timezone: NY });
+      const tpl = await createClassTemplate(prisma, studio.id);
+      const admin = await seedUser(studio.id, Role.ADMIN, 'admin');
+      await createWeeklySeries(studio.id, tpl.id, admin.id, NY, '2026-11-01', '2026-11-30');
+      const anchor = await prisma.scheduledClass.findFirst({
+        where: { studioId: studio.id, status: ClassStatus.SCHEDULED },
+        orderBy: { startsAt: 'asc' },
+      });
 
-    await seriesService.editOccurrence(
-      studio.id,
-      anchor!.id,
-      { scope: 'SERIES', endsOn: '2026-11-15', confirmReservations: true },
-      admin.id,
-    );
+      await seriesService.editOccurrence(
+        studio.id,
+        anchor!.id,
+        { scope: 'SERIES', endsOn: '2026-11-15', confirmReservations: true },
+        admin.id,
+      );
 
-    const updated = await prisma.scheduleTemplate.findFirst({ where: { studioId: studio.id } });
-    expect(getStudioLocalDateKey(updated!.endsAt!, NY)).toBe('2026-11-15');
+      const updated = await prisma.scheduleTemplate.findFirst({ where: { studioId: studio.id } });
+      expect(getStudioLocalDateKey(updated!.endsAt!, NY)).toBe('2026-11-15');
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });
