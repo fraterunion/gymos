@@ -18,13 +18,10 @@ export function CampaignEmailPreview({
   studioId,
   subject,
   bodyText,
-  loadHtml,
 }: {
   studioId: string | null;
   subject: string;
   bodyText: string;
-  /** Development preview only. The live page leaves this unset and uses the API. */
-  loadHtml?: (input: { subject: string; bodyText: string }) => Promise<{ html: string }>;
 }) {
   const [viewport, setViewport] = useState<EmailPreviewViewport>("desktop");
   const [rendered, setRendered] = useState<Rendered | null>(null);
@@ -35,16 +32,14 @@ export function CampaignEmailPreview({
   const bodyToRender = request?.bodyText ?? null;
 
   useEffect(() => {
-    if ((!studioId && !loadHtml) || subjectToRender === null || bodyToRender === null) return;
+    if (!studioId || subjectToRender === null || bodyToRender === null) return;
     let cancelled = false;
     const timer = setTimeout(() => {
-      const requestHtml = loadHtml
-        ? loadHtml({ subject: subjectToRender, bodyText: bodyToRender })
-        : fetchCampaignEmailPreview(studioId ?? "", { subject: subjectToRender, bodyText: bodyToRender });
+      const requestHtml = fetchCampaignEmailPreview(studioId, { subject: subjectToRender, bodyText: bodyToRender });
       requestHtml
         .then((result) => {
           if (cancelled) return;
-          setRendered({ studioId: studioId ?? "preview", subject: subjectToRender, bodyText: bodyToRender, html: result.html });
+          setRendered({ studioId, subject: subjectToRender, bodyText: bodyToRender, html: result.html });
           setError(null);
         })
         .catch((e: unknown) => {
@@ -56,9 +51,9 @@ export function CampaignEmailPreview({
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [studioId, subjectToRender, bodyToRender, loadHtml]);
+  }, [studioId, subjectToRender, bodyToRender]);
 
-  const shown = rendered && rendered.studioId === (studioId ?? "preview") ? rendered : null;
+  const shown = rendered && studioId !== null && rendered.studioId === studioId ? rendered : null;
   const upToDate = shown !== null && shown.subject === subjectToRender && shown.bodyText === bodyToRender;
   const width = EMAIL_PREVIEW_VIEWPORTS.find((option) => option.id === viewport)?.width ?? null;
 

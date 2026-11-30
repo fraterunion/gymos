@@ -24,7 +24,6 @@ import {
   type CommunicationsStatus,
 } from "@/lib/api/communications";
 import { audienceSignature, audienceValidation, membershipStatusLabel, modeExpandsAudience, paymentMethodLabel, type AudienceMode, type AudienceValidation } from "@/lib/campaignAudience";
-import { useCommunicationsPreview } from "@/dev/communicationsPreview";
 import { campaignAction, formatSender } from "@/lib/campaignDelivery";
 import { ApiError } from "@/lib/api/errors";
 import { fetchMembers, type MemberListItem } from "@/lib/api/members";
@@ -41,14 +40,12 @@ type PendingConfirm = {
 };
 
 export default function CommunicationsPage() {
-  const previewAdapter = useCommunicationsPreview();
-  const { selectedStudioId: liveStudioId } = useDeskStudio();
-  const selectedStudioId = previewAdapter?.studioId ?? liveStudioId;
+  const { selectedStudioId } = useDeskStudio();
   const [tab, setTab] = useState<"compose" | "history">("compose");
   const [mode, setMode] = useState<AudienceMode>("segment");
   const [plans, setPlans] = useState<MembershipPlanDto[]>([]);
-  const [subject, setSubject] = useState(() => previewAdapter?.initialSubject ?? "");
-  const [bodyText, setBodyText] = useState(() => previewAdapter?.initialBody ?? "");
+  const [subject, setSubject] = useState("");
+  const [bodyText, setBodyText] = useState("");
   const [planIds, setPlanIds] = useState<string[]>([]);
   const [statuses, setStatuses] = useState<string[]>([]);
   const [paymentSources, setPaymentSources] = useState<string[]>([]);
@@ -83,10 +80,6 @@ export default function CommunicationsPage() {
   const detailTicket = useRef(0);
 
   const loadHistory = useCallback(async () => {
-    if (previewAdapter) {
-      setHistoryError(null);
-      return;
-    }
     if (!selectedStudioId) return;
     try {
       const [rows, nextStatus] = await Promise.all([
@@ -104,10 +97,10 @@ export default function CommunicationsPage() {
       setStatusStudioId(selectedStudioId);
       setHistoryError(e instanceof ApiError ? e.message : "No se pudo cargar el historial.");
     }
-  }, [previewAdapter, selectedStudioId]);
+  }, [selectedStudioId]);
 
   useEffect(() => {
-    if (!selectedStudioId || previewAdapter) return;
+    if (!selectedStudioId) return;
     let cancelled = false;
     const studioId = selectedStudioId;
     void fetchMembershipPlans(studioId, true)
@@ -126,7 +119,7 @@ export default function CommunicationsPage() {
       .then((next) => { if (!cancelled) { setStatus(next); setStatusStudioId(studioId); } })
       .catch(() => { if (!cancelled) { setStatus(null); setStatusStudioId(studioId); } });
     return () => { cancelled = true; };
-  }, [previewAdapter, selectedStudioId]);
+  }, [selectedStudioId]);
 
   function audience() {
     return {
@@ -177,9 +170,7 @@ export default function CommunicationsPage() {
     setAudienceError(null);
     const requestedSignature = signature;
     try {
-      const result = previewAdapter
-        ? previewAdapter.resolveAudience(audience())
-        : await previewCampaign(selectedStudioId, audience());
+      const result = await previewCampaign(selectedStudioId, audience());
       setPreview(result.recipients);
       setPreviewCount(result.recipientCount);
       setSuppressedCount(result.suppressedCount);
@@ -206,10 +197,6 @@ export default function CommunicationsPage() {
       confirmLabel: "Enviar ahora",
       run: async () => {
         if (!selectedStudioId) return;
-        if (previewAdapter) {
-          setError("Esta vista no envía correos. La confirmación se detuvo antes de crear la campaña.");
-          return;
-        }
         setBusy(true);
         setError(null);
         try {
@@ -238,8 +225,8 @@ export default function CommunicationsPage() {
     });
   }
 
-  const statusReady = previewAdapter ? true : statusStudioId === selectedStudioId;
-  const visibleStatus = previewAdapter?.status ?? (statusReady ? status : null);
+  const statusReady = statusStudioId === selectedStudioId;
+  const visibleStatus = statusReady ? status : null;
   const deliveryActive = visibleStatus?.delivery.active === true;
   const canSend = deliveryActive && visibleStatus?.sender.source !== "INVALID" && visibleStatus?.unsubscribeConfigured === true;
 
@@ -259,10 +246,6 @@ export default function CommunicationsPage() {
       body: prompt,
       confirmLabel: action === "CONFIRM" ? "Confirmar envío" : action === "RESUME" ? "Reanudar envío" : "Reintentar fallidos",
       run: async () => {
-        if (previewAdapter) {
-          setHistoryError("Esta vista no reanuda ni reintenta envíos.");
-          return;
-        }
         setBusy(true);
         setError(null);
         try {
@@ -288,17 +271,6 @@ export default function CommunicationsPage() {
     }
     setError(null);
     setSearchNotice(null);
-    if (previewAdapter) {
-      const needle = search.trim().toLocaleLowerCase("es");
-      const rows = previewAdapter.members.filter((member) => {
-        const haystack = `${member.user.firstName} ${member.user.lastName} ${member.user.email}`.toLocaleLowerCase("es");
-        return haystack.includes(needle);
-      });
-      setFound(rows);
-      for (const member of rows) remember(member);
-      setSearchNotice(rows.length === 0 ? "Ningún miembro coincide con la búsqueda." : null);
-      return;
-    }
     try {
       const res = await fetchMembers(selectedStudioId, { search: search.trim(), role: "MEMBER", limit: 20 });
       setFound(res.data);
@@ -311,13 +283,6 @@ export default function CommunicationsPage() {
 
   async function openDetail(id: string) {
     if (!selectedStudioId) return;
-    if (previewAdapter) {
-      setDetailId(id);
-      setDetailLoading(false);
-      setOpen(previewAdapter.campaignDetails[id] ?? null);
-      if (!previewAdapter.campaignDetails[id]) setHistoryError("No hay detalle de ejemplo para ese envío.");
-      return;
-    }
     const ticket = detailTicket.current + 1;
     detailTicket.current = ticket;
     setDetailId(id);
@@ -366,9 +331,9 @@ export default function CommunicationsPage() {
   });
   const audienceAuthorized = validation === "ready" || validation === "empty";
   const sendDisabled = busy || previewBusy || confirm !== null || !canSend || !audienceAuthorized || !subject.trim() || !bodyText.trim();
-  const historyReady = previewAdapter ? true : historyStudioId === selectedStudioId && historyLoaded;
-  const historyForUi = previewAdapter?.campaigns ?? history;
-  const plansForUi = previewAdapter?.plans ?? plans;
+  const historyReady = historyStudioId === selectedStudioId && historyLoaded;
+  const historyForUi = history;
+  const plansForUi = plans;
   const problems = statusProblems(visibleStatus, canSend);
 
   return (
@@ -496,7 +461,7 @@ export default function CommunicationsPage() {
           </div>
           </div>
           <aside className="order-2 lg:order-none">
-            <CampaignEmailPreview studioId={selectedStudioId} subject={subject} bodyText={bodyText} loadHtml={previewAdapter?.renderEmail} />
+            <CampaignEmailPreview studioId={selectedStudioId} subject={subject} bodyText={bodyText} />
           </aside>
         </div>
       </div>
